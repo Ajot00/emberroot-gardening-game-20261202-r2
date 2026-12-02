@@ -7,7 +7,7 @@
 //
 // Authored fresh in this session for the best-gardening-game-20261201-2200
 // rebuild: 12 crops, 24 beds, 7 contracts, 4 seasons, 3-day forecast.
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { buildDossier } from './vendor/makefun-game.ts';
 
@@ -44,11 +44,29 @@ if (shots.length < 3 || shots.length > 4) {
   fail(`screenshots/ holds ${shots.length} images, need 3 or 4`);
 }
 
-// Fresh output directory: remove any stale files first.
-rmSync(OUT, { recursive: true, force: true });
+// Entries copied out of the read-only repository keep their 0444/0555 modes;
+// make a whole tree writable first or removing it fails with EACCES.
+function makeWritable(p: string): void {
+  if (statSync(p).isDirectory()) {
+    chmodSync(p, 0o755);
+    for (const e of readdirSync(p)) makeWritable(join(p, e));
+  } else {
+    chmodSync(p, 0o644);
+  }
+}
+
+// Fresh output directory: /output is a mount point the grader owns, so never
+// remove, rename or chmod it — clear only the entries inside it (it starts
+// empty in the grader; locally this drops stale files from earlier runs).
 mkdirSync(OUT, { recursive: true });
+for (const entry of readdirSync(OUT)) {
+  const p = join(OUT, entry);
+  makeWritable(p);
+  rmSync(p, { recursive: true, force: true });
+}
 cpSync(gameDir, join(OUT, 'game'), { recursive: true });
 mkdirSync(join(OUT, 'screenshots'), { recursive: true });
+chmodSync(join(OUT, 'screenshots'), 0o755);
 for (const name of shots) {
   cpSync(join(shotsDir, name), join(OUT, 'screenshots', name));
 }
@@ -56,4 +74,5 @@ for (const name of shots) {
 // The dossier must be byte-identical to what buildDossier writes.
 const dossier = buildDossier(OUT, CAPS);
 writeFileSync(join(OUT, 'dossier.json'), dossier);
+chmodSync(join(OUT, 'dossier.json'), 0o644);
 console.log(`main.ts: wrote ${OUT} (game/ + ${shots.length} screenshots + dossier.json, ${dossier.length} bytes)`);
